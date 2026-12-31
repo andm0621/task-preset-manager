@@ -13,7 +13,6 @@ def load_data():
     return {"tasks": [], "completed": [], "templates": {}}
   with open(FILE_PATH, "r", encoding="utf-8") as f:
     data = json.load(f)
-  # 既存の tasks.json に completed がない場合の対策
   if "completed" not in data:
     data["completed"] = []
   return data
@@ -24,12 +23,42 @@ def save_data(data):
     json.dump(data, f, ensure_ascii=False, indent=2)
 
 
+class ScrollableFrame(tk.Frame):
+  """中身が増えてもスクロールできるフレーム"""
+
+  def __init__(self, parent, height=180, *args, **kwargs):
+    super().__init__(parent, *args, **kwargs)
+    self.canvas = tk.Canvas(
+        self, height=height, highlightthickness=1, highlightbackground="#ccc"
+    )
+    self.scrollbar = tk.Scrollbar(
+        self, orient="vertical", command=self.canvas.yview
+    )
+    self.inner = tk.Frame(self.canvas)
+
+    self.inner.bind(
+        "<Configure>",
+        lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")),
+    )
+    self.canvas_window = self.canvas.create_window(
+        (0, 0), window=self.inner, anchor="nw"
+    )
+    self.canvas.bind(
+        "<Configure>",
+        lambda e: self.canvas.itemconfig(self.canvas_window, width=e.width),
+    )
+
+    self.canvas.configure(yscrollcommand=self.scrollbar.set)
+    self.canvas.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+    self.scrollbar.pack(side=tk.RIGHT, fill=tk.Y)
+
+
 class TaskApp:
 
   def __init__(self, root):
     self.root = root
     self.root.title("タスク管理（テンプレート機能つき）")
-    self.root.geometry("460x560")
+    self.root.geometry("500x600")
 
     self.data = load_data()
 
@@ -41,64 +70,100 @@ class TaskApp:
     self.task_entry.pack(side=tk.LEFT, expand=True, fill=tk.X, padx=(0, 5))
     self.task_entry.bind("<Return>", lambda event: self.add_task())
 
-    add_btn = tk.Button(input_frame, text="タスク追加", command=self.add_task)
-    add_btn.pack(side=tk.RIGHT)
-
-    # --- 2. 現在のタスク一覧 ---
-    tk.Label(root, text="【現在のタスク一覧】", font=("Meiryo", 10, "bold")).pack(
-        anchor=tk.W, padx=10
+    tk.Button(input_frame, text="タスク追加", command=self.add_task).pack(
+        side=tk.RIGHT
     )
 
-    self.task_listbox = tk.Listbox(root, font=("Meiryo", 11), height=10)
-    self.task_listbox.pack(pady=5, padx=10, fill=tk.BOTH, expand=True)
-
-    # 削除・終了・履歴ボタンを横に並べるフレーム
-    task_btn_frame = tk.Frame(root)
-    task_btn_frame.pack(pady=(0, 12))
-
-    tk.Button(
-        task_btn_frame, text="選択したタスクを終了", command=self.complete_task
-    ).pack(side=tk.LEFT, padx=4)
-    tk.Button(
-        task_btn_frame, text="選択したタスクを削除", command=self.delete_task
-    ).pack(side=tk.LEFT, padx=4)
-    tk.Button(
-        task_btn_frame, text="終了したタスク", command=self.show_completed_tasks
-    ).pack(side=tk.LEFT, padx=4)
-
-    # --- 3. セット（テンプレート）エリア ---
+    # --- 2. 現在のタスク一覧（各行に終了・削除ボタン） ---
+    task_header = tk.Frame(root)
+    task_header.pack(fill=tk.X, padx=10)
     tk.Label(
-        root,
-        text="【セット（テンプレート）呼び出し・作成】",
+        task_header, text="【現在のタスク一覧】", font=("Meiryo", 10, "bold")
+    ).pack(side=tk.LEFT)
+    tk.Button(
+        task_header, text="終了したタスク", command=self.show_completed_tasks
+    ).pack(side=tk.RIGHT)
+
+    self.task_list_frame = ScrollableFrame(root, height=220)
+    self.task_list_frame.pack(pady=5, padx=10, fill=tk.BOTH, expand=True)
+
+    # --- 3. セット（テンプレート）エリア（各行に呼び出すボタン） ---
+    tpl_header = tk.Frame(root)
+    tpl_header.pack(fill=tk.X, padx=10, pady=(10, 0))
+    tk.Label(
+        tpl_header,
+        text="【セット（テンプレート）一覧】",
         font=("Meiryo", 10, "bold"),
-    ).pack(anchor=tk.W, padx=10)
-
-    self.template_listbox = tk.Listbox(root, font=("Meiryo", 10), height=5)
-    self.template_listbox.pack(pady=5, padx=10, fill=tk.X)
-
-    tpl_btn_frame = tk.Frame(root)
-    tpl_btn_frame.pack(pady=(0, 10))
-
+    ).pack(side=tk.LEFT)
     tk.Button(
-        tpl_btn_frame,
-        text="選択したセットを呼び出す",
-        command=self.apply_template,
-    ).pack(side=tk.LEFT, padx=5)
-    tk.Button(
-        tpl_btn_frame, text="新しいセットを作成", command=self.create_template
-    ).pack(side=tk.LEFT, padx=5)
+        tpl_header, text="新しいセットを作成", command=self.create_template
+    ).pack(side=tk.RIGHT)
+
+    self.template_list_frame = ScrollableFrame(root, height=160)
+    self.template_list_frame.pack(pady=5, padx=10, fill=tk.X)
 
     self.refresh_lists()
 
   def refresh_lists(self):
-    """画面のリスト表示を最新データに更新する"""
-    self.task_listbox.delete(0, tk.END)
-    for task in self.data["tasks"]:
-      self.task_listbox.insert(tk.END, task)
+    """現在のタスク一覧とテンプレート一覧を再描画する"""
+    # 現在のタスク一覧をクリア
+    for widget in self.task_list_frame.inner.winfo_children():
+      widget.destroy()
 
-    self.template_listbox.delete(0, tk.END)
-    for name, items in self.data["templates"].items():
-      self.template_listbox.insert(tk.END, f"{name} ({len(items)}件)")
+    if not self.data["tasks"]:
+      tk.Label(
+          self.task_list_frame.inner,
+          text="タスクはありません。",
+          font=("Meiryo", 10),
+          fg="gray",
+      ).pack(anchor=tk.W, padx=8, pady=6)
+    else:
+      for idx, task in enumerate(self.data["tasks"]):
+        row = tk.Frame(self.task_list_frame.inner, pady=2)
+        row.pack(fill=tk.X, padx=5)
+
+        tk.Label(row, text=task, font=("Meiryo", 11), anchor="w").pack(
+            side=tk.LEFT, fill=tk.X, expand=True
+        )
+        # lambda i=idx: でその行の番号を正しくボタンに覚えさせる
+        tk.Button(
+            row, text="削除", command=lambda i=idx: self.delete_task(i), width=5
+        ).pack(side=tk.RIGHT, padx=(2, 0))
+        tk.Button(
+            row,
+            text="終了",
+            command=lambda i=idx: self.complete_task(i),
+            width=5,
+        ).pack(side=tk.RIGHT, padx=2)
+
+    # テンプレート一覧をクリア
+    for widget in self.template_list_frame.inner.winfo_children():
+      widget.destroy()
+
+    if not self.data["templates"]:
+      tk.Label(
+          self.template_list_frame.inner,
+          text="セットはありません。",
+          font=("Meiryo", 10),
+          fg="gray",
+      ).pack(anchor=tk.W, padx=8, pady=6)
+    else:
+      for name, items in self.data["templates"].items():
+        row = tk.Frame(self.template_list_frame.inner, pady=2)
+        row.pack(fill=tk.X, padx=5)
+
+        tk.Label(
+            row,
+            text=f"{name} ({len(items)}件)",
+            font=("Meiryo", 10),
+            anchor="w",
+        ).pack(side=tk.LEFT, fill=tk.X, expand=True)
+        tk.Button(
+            row,
+            text="呼び出す",
+            command=lambda n=name: self.apply_template(n),
+            width=8,
+        ).pack(side=tk.RIGHT)
 
   def add_task(self):
     title = self.task_entry.get().strip()
@@ -109,57 +174,55 @@ class TaskApp:
     self.task_entry.delete(0, tk.END)
     self.refresh_lists()
 
-  def complete_task(self):
-    """選択したタスクを一覧から消し、終了したタスクに保存する"""
-    selection = self.task_listbox.curselection()
-    if not selection:
-      messagebox.showinfo("お知らせ", "終了するタスクを選んでください。")
-      return
-    idx = selection[0]
+  def complete_task(self, idx):
+    """指定した行のタスクを一覧から消し、終了したタスクに保存する"""
     done_task = self.data["tasks"].pop(idx)
     self.data["completed"].append(done_task)
     save_data(self.data)
     self.refresh_lists()
 
-  def delete_task(self):
-    selection = self.task_listbox.curselection()
-    if not selection:
-      messagebox.showinfo("お知らせ", "削除するタスクを選んでください。")
-      return
-    idx = selection[0]
+  def delete_task(self, idx):
+    """指定した行のタスクを削除する"""
     self.data["tasks"].pop(idx)
     save_data(self.data)
     self.refresh_lists()
 
   def show_completed_tasks(self):
-    """終了したタスクの一覧を別ウィンドウで表示し、復元できるようにする"""
+    """終了したタスクの一覧を別ウィンドウで表示し、各行の右端から復元できるようにする"""
     win = tk.Toplevel(self.root)
     win.title("終了したタスク一覧")
-    win.geometry("380x340")
+    win.geometry("420x340")
 
     tk.Label(win, text="【過去に終了したタスク】", font=("Meiryo", 10, "bold")).pack(
         anchor=tk.W, padx=10, pady=(10, 5)
     )
 
-    completed_listbox = tk.Listbox(win, font=("Meiryo", 11))
-    completed_listbox.pack(padx=10, pady=5, fill=tk.BOTH, expand=True)
+    completed_frame = ScrollableFrame(win, height=220)
+    completed_frame.pack(padx=10, pady=5, fill=tk.BOTH, expand=True)
 
     def refresh_completed():
-      completed_listbox.delete(0, tk.END)
+      for widget in completed_frame.inner.winfo_children():
+        widget.destroy()
       if not self.data["completed"]:
-        completed_listbox.insert(tk.END, "終了したタスクはまだありません。")
+        tk.Label(
+            completed_frame.inner,
+            text="終了したタスクはまだありません。",
+            font=("Meiryo", 10),
+            fg="gray",
+        ).pack(anchor=tk.W, padx=8, pady=6)
       else:
-        for task in self.data["completed"]:
-          completed_listbox.insert(tk.END, task)
+        for idx, task in enumerate(self.data["completed"]):
+          row = tk.Frame(completed_frame.inner, pady=2)
+          row.pack(fill=tk.X, padx=5)
 
-    def restore_task():
-      if not self.data["completed"]:
-        return
-      selection = completed_listbox.curselection()
-      if not selection:
-        messagebox.showinfo("お知らせ", "復元するタスクを選んでください。")
-        return
-      idx = selection[0]
+          tk.Label(row, text=task, font=("Meiryo", 11), anchor="w").pack(
+              side=tk.LEFT, fill=tk.X, expand=True
+          )
+          tk.Button(
+              row, text="復元", command=lambda i=idx: restore_task(i), width=6
+          ).pack(side=tk.RIGHT)
+
+    def restore_task(idx):
       restored_task = self.data["completed"].pop(idx)
       self.data["tasks"].append(restored_task)
       save_data(self.data)
@@ -168,25 +231,10 @@ class TaskApp:
 
     refresh_completed()
 
-    btn_frame = tk.Frame(win)
-    btn_frame.pack(pady=(5, 10))
+    tk.Button(win, text="閉じる", command=win.destroy).pack(pady=(5, 10))
 
-    tk.Button(btn_frame, text="選択したタスクを復元", command=restore_task).pack(
-        side=tk.LEFT, padx=5
-    )
-    tk.Button(btn_frame, text="閉じる", command=win.destroy).pack(
-        side=tk.LEFT, padx=5
-    )
-
-  def apply_template(self):
-    selection = self.template_listbox.curselection()
-    if not selection:
-      messagebox.showinfo("お知らせ", "呼び出すセットを選んでください。")
-      return
-    idx = selection[0]
-    names = list(self.data["templates"].keys())
-    selected_name = names[idx]
-    self.data["tasks"].extend(self.data["templates"][selected_name])
+  def apply_template(self, name):
+    self.data["tasks"].extend(self.data["templates"][name])
     save_data(self.data)
     self.refresh_lists()
 
